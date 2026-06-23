@@ -5,5 +5,427 @@ generator client {
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
-  directUrl = env("DIRECT_URL")
+}
+
+enum UserRole {
+  MEMBER
+  ADMIN
+}
+
+enum SubscriptionStatus {
+  PENDING
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  PAUSED
+  EXPIRED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum DrawStatus {
+  SCHEDULED
+  OPEN
+  LOCKED
+  RUNNING
+  COMPLETED
+  CANCELED
+}
+
+enum WinnerStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  PAID
+}
+
+enum VerificationStatus {
+  PENDING
+  UNDER_REVIEW
+  VERIFIED
+  REJECTED
+}
+
+enum NotificationType {
+  SYSTEM
+  SUBSCRIPTION
+  DRAW
+  WINNER
+  CHARITY
+  PAYMENT
+}
+
+enum CharityContributionStatus {
+  PENDING
+  SCHEDULED
+  SENT
+  FAILED
+  REVERSED
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  APPROVE
+  REJECT
+  SEND
+  VERIFY
+  LOGIN
+  LOGOUT
+}
+
+model User {
+  id               String            @id
+  email            String            @unique
+  role             UserRole          @default(MEMBER)
+  isActive         Boolean           @default(true)
+  selectedCharityId String?
+  selectedCharity  Charity?          @relation("UserSelectedCharity", fields: [selectedCharityId], references: [id], onDelete: SetNull)
+  profile          Profile?
+  subscription     UserSubscription?
+  golfScores       GolfScore[]
+  drawEntries      DrawEntry[]
+  winnings         Winner[]
+  notifications    Notification[]
+  auditLogs        AuditLog[]        @relation("UserAuditLogs")
+  winnerVerificationsReviewed WinnerVerification[] @relation("WinnerVerificationReviewedBy")
+  charityContributions CharityContribution[]
+  analyticsEvents  AnalyticsEvent[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([role])
+  @@index([selectedCharityId])
+  @@index([createdAt])
+}
+
+model Profile {
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  firstName    String?
+  lastName     String?
+  phoneNumber  String?
+  avatarUrl    String?
+  dateOfBirth  DateTime?
+  bio          String?
+  locale       String   @default("en")
+  timezone     String   @default("UTC")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model SubscriptionPlan {
+  id              String             @id @default(cuid())
+  name            String
+  slug            String             @unique
+  description     String?
+  priceAmount     Int
+  currency        String             @default("INR")
+  interval        String
+  isActive        Boolean            @default(true)
+  sortOrder       Int                @default(0)
+  features        Json?
+  metadata        Json?
+  userSubscriptions UserSubscription[]
+  payments        Payment[]
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  @@index([isActive])
+  @@index([sortOrder])
+}
+
+model UserSubscription {
+  id                    String             @id @default(cuid())
+  userId                String             @unique
+  planId                String
+  providerSubscriptionId String?            @unique
+  status                SubscriptionStatus @default(PENDING)
+  startAt               DateTime?
+  currentPeriodStart    DateTime?
+  currentPeriodEnd      DateTime?
+  cancelAt              DateTime?
+  canceledAt            DateTime?
+  autoRenew             Boolean            @default(true)
+  gracePeriodEndsAt     DateTime?
+  notes                 String?
+  user                  User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan                  SubscriptionPlan    @relation(fields: [planId], references: [id], onDelete: Restrict)
+  payments              Payment[]
+  charityContributions  CharityContribution[]
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  @@index([planId])
+  @@index([status])
+  @@index([currentPeriodEnd])
+}
+
+model Payment {
+  id                    String         @id @default(cuid())
+  subscriptionId        String
+  planId                String
+  amount                Int
+  currency              String         @default("INR")
+  status                PaymentStatus   @default(PENDING)
+  provider              String         @default("razorpay")
+  providerPaymentId     String?        @unique
+  providerOrderId       String?        @unique
+  providerSignature     String?
+  paidAt                DateTime?
+  refundedAt            DateTime?
+  failureCode           String?
+  failureMessage        String?
+  metadata              Json?
+  subscription          UserSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  plan                  SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  charityContributions  CharityContribution[]
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  @@index([subscriptionId])
+  @@index([planId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model GolfScore {
+  id           String   @id @default(cuid())
+  userId       String
+  scoreDate    DateTime
+  holes        Int      @default(18)
+  strokes      Int
+  handicap     Decimal? @db.Decimal(6, 2)
+  courseName   String?
+  notes        String?
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([userId, scoreDate])
+  @@index([userId])
+  @@index([scoreDate])
+}
+
+model Charity {
+  id            String              @id @default(cuid())
+  name          String
+  slug          String              @unique
+  description   String?
+  countryCode   String              @default("IN")
+  websiteUrl    String?
+  logoUrl       String?
+  isActive      Boolean             @default(true)
+  isFeatured    Boolean             @default(false)
+  sortOrder     Int                 @default(0)
+  metadata      Json?
+  selectedByUsers User[]            @relation("UserSelectedCharity")
+  events        CharityEvent[]
+  contributions CharityContribution[]
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  @@index([isActive])
+  @@index([isFeatured])
+  @@index([sortOrder])
+}
+
+model CharityEvent {
+  id           String   @id @default(cuid())
+  charityId    String
+  name         String
+  description  String?
+  startsAt     DateTime?
+  endsAt       DateTime?
+  location     String?
+  metadata     Json?
+  charity      Charity  @relation(fields: [charityId], references: [id], onDelete: Cascade)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([charityId])
+  @@index([startsAt])
+}
+
+model CharityContribution {
+  id                String                    @id @default(cuid())
+  userId            String
+  charityId         String
+  paymentId         String?
+  subscriptionId    String?
+  amount            Int
+  currency          String                    @default("INR")
+  status            CharityContributionStatus @default(PENDING)
+  contributionDate  DateTime                  @default(now())
+  note              String?
+  metadata          Json?
+  user              User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  charity           Charity                   @relation(fields: [charityId], references: [id], onDelete: Restrict)
+  payment           Payment?                  @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  subscription      UserSubscription?         @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  createdAt         DateTime                  @default(now())
+  updatedAt         DateTime                  @updatedAt
+
+  @@index([userId])
+  @@index([charityId])
+  @@index([paymentId])
+  @@index([subscriptionId])
+  @@index([status])
+}
+
+model Draw {
+  id            String      @id @default(cuid())
+  periodKey     String      @unique
+  drawMonth     Int
+  drawYear      Int
+  status        DrawStatus  @default(SCHEDULED)
+  scheduledAt   DateTime?
+  openedAt      DateTime?
+  lockedAt      DateTime?
+  drawnAt       DateTime?
+  closedAt      DateTime?
+  metadata      Json?
+  entries       DrawEntry[]
+  winners       Winner[]
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@index([drawMonth, drawYear])
+  @@index([status])
+}
+
+model DrawEntry {
+  id            String   @id @default(cuid())
+  drawId        String
+  userId        String
+  entryNumber   Int
+  entrySource   String?
+  isBonusEntry  Boolean  @default(false)
+  metadata      Json?
+  draw          Draw     @relation(fields: [drawId], references: [id], onDelete: Cascade)
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  winner        Winner?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([drawId, userId])
+  @@unique([drawId, entryNumber])
+  @@index([drawId])
+  @@index([userId])
+}
+
+model Winner {
+  id               String              @id @default(cuid())
+  drawId           String
+  userId           String
+  drawEntryId      String?             @unique
+  position         Int
+  status           WinnerStatus        @default(PENDING)
+  prizeName        String?
+  prizeAmount      Int?
+  verificationStatus VerificationStatus @default(PENDING)
+  verifiedAt       DateTime?
+  paidAt           DateTime?
+  notes            String?
+  metadata         Json?
+  draw             Draw                @relation(fields: [drawId], references: [id], onDelete: Cascade)
+  user             User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  drawEntry        DrawEntry?          @relation(fields: [drawEntryId], references: [id], onDelete: SetNull)
+  verification     WinnerVerification?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  @@unique([drawId, userId])
+  @@unique([drawId, position])
+  @@index([drawId])
+  @@index([userId])
+  @@index([status])
+}
+
+model WinnerVerification {
+  id                String             @id @default(cuid())
+  winnerId          String             @unique
+  status            VerificationStatus @default(PENDING)
+  verificationToken String             @unique
+  reviewedByUserId  String?
+  reviewedAt       DateTime?
+  verifiedAt       DateTime?
+  rejectionReason  String?
+  notes            String?
+  metadata         Json?
+  winner           Winner             @relation(fields: [winnerId], references: [id], onDelete: Cascade)
+  reviewedBy       User?              @relation("WinnerVerificationReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  @@index([status])
+  @@index([reviewedByUserId])
+}
+
+model Notification {
+  id            String             @id @default(cuid())
+  userId        String
+  type          NotificationType
+  title         String
+  body          String
+  actionUrl     String?
+  isRead        Boolean            @default(false)
+  readAt        DateTime?
+  sentAt        DateTime?
+  metadata      Json?
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  @@index([userId])
+  @@index([type])
+  @@index([isRead])
+  @@index([createdAt])
+}
+
+model AuditLog {
+  id            String       @id @default(cuid())
+  actorUserId   String?
+  action        AuditAction
+  entityType    String
+  entityId      String?
+  description   String?
+  before        Json?
+  after         Json?
+  ipAddress     String?
+  userAgent     String?
+  metadata      Json?
+  actor         User?        @relation("UserAuditLogs", fields: [actorUserId], references: [id], onDelete: SetNull)
+  createdAt     DateTime     @default(now())
+
+  @@index([actorUserId])
+  @@index([entityType])
+  @@index([entityId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+model AnalyticsEvent {
+  id            String   @id @default(cuid())
+  userId        String?
+  eventName     String
+  source        String?
+  properties    Json?
+  occurredAt    DateTime @default(now())
+  user          User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([eventName])
+  @@index([occurredAt])
 }

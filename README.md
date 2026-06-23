@@ -12,8 +12,7 @@ Production-ready SaaS foundation for the Golf Impact Platform.
 - Supabase
 - Prisma
 - PostgreSQL
-- Stripe
-- Resend
+- Razorpay
 
 ## Development
 
